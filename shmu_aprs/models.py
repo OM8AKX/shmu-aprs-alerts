@@ -11,7 +11,6 @@ from typing import List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 
-
 def strip_diacritics(text: str) -> str:
     """Odstráni diakritiku (ú → u, š → s, …) pre APRS komentáre."""
     if not text:
@@ -46,7 +45,9 @@ class AlertLevel(IntEnum):
 _EVENT_SYMBOLS: dict[str, Tuple[str, str]] = {
     "búrka": ("\\", "T"), "búrk": ("\\", "T"), "thunderstorm": ("\\", "T"),
     # blesky – vždy overlay table \ + J
-    "blesky": ("\\", "J"), "blesk": ("\\", "J"), "lightning": ("\\", "J"),
+    "blesky": ("\\", "J"), "blesk": ("\\",", "J"), "lightning": ("\\", "J"),
+    # SPA / povodeň – vždy \N
+    "spa": ("\\", "N"), "povod": ("\\", "N"), "flood": ("\\", "N"),
     "vietor": ("\\", "<"), "wind": ("\\", "<"), "víchr": ("\\", "<"),
     "dážď": ("\\", "`"), "rain": ("\\", "`"), "lejak": ("\\", "`"),
     "hmla": ("\\", "H"), "fog": ("\\", "H"),
@@ -93,17 +94,23 @@ class Alert:
         return True
 
     def aprs_symbol(self) -> Tuple[str, str]:
-        # blesky – výhradne \J (bez ohľadu na stupeň)
+        # SPA / hydro – výhradne \N
+        if self.identifier.startswith("HYDRO-") or self.source == "SHMU-HYDRO":
+            return "\\", "N"
+        low = (self.event or "").lower()
+        if "spa" in low or "povod" in low or "flood" in low:
+            return "\\", "N"
+
+        # blesky – výhradne \J
         if self.identifier.startswith("LGT-") or self.source == "LIGHTNING":
             return "\\", "J"
-        low = (self.event or "").lower()
         if "blesk" in low or "lightning" in low:
             return "\\", "J"
 
         by_event = _symbol_for_event(self.event)
         if by_event:
             table, code = by_event
-            if self.level == AlertLevel.RED and code not in ("T", "!", "J"):
+            if self.level == AlertLevel.RED and code not in ("T", "!", "J", "N"):
                 return "\\", "!"
             return table, code
         if self.level == AlertLevel.RED:
@@ -115,6 +122,9 @@ class Alert:
     def short_comment(self, max_len: int = 67, district: str = "") -> str:
         if self.identifier.startswith("LGT-") or (self.event or "").lower().startswith("blesk"):
             base = self.headline or self.description or "Blesky"
+            return strip_diacritics(base)[:max_len]
+        if self.identifier.startswith("HYDRO-") or self.source == "SHMU-HYDRO":
+            base = self.headline or self.description or "SPA"
             return strip_diacritics(base)[:max_len]
         degree = self.level.degree_short
         place = district or (",".join(self.areas[:2]) if self.areas else "SK")
