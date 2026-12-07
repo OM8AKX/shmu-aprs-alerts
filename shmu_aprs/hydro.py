@@ -1,4 +1,7 @@
-"""SHMÚ vodomerné stanice – vodný stav a stupeň povodňovej aktivity (SPA)."""
+"""SHMÚ vodomerné stanice – vodný stav a stupeň povodňovej aktivity (SPA).
+
+Ikona APRS ide vždy na súradnice meracej stanice (miesto merania).
+"""
 
 from __future__ import annotations
 
@@ -17,8 +20,8 @@ log = logging.getLogger(__name__)
 
 DEFAULT_URL = "https://www.shmu.sk/sk/?page=765"
 
-# Vybrané stanice (KSK/PSK/ZSK/BBSK) – súradnice približné, prahy SPA v cm (ak známe)
-# Prahy: (1. st., 2. st., 3. st.) – podľa SHMÚ detailu stanice, kde je známe
+# Vybrané stanice – lat/lon = miesto merania (približne podľa SHMÚ / mapy)
+# Prahy SPA v cm: (1. st., 2. st., 3. st.)
 STATIONS: Dict[str, dict] = {
     # --- Hornád / Poprad / Torysa (východ) ---
     "8705": {"name": "Košice", "river": "Hornád", "lat": 48.7200, "lon": 21.2580, "spa": (200, 300, 400)},
@@ -68,11 +71,14 @@ class HydroReading:
             event=event,
             level=level,
             headline=f"{self.name} – {self.river}: {self.level_cm} cm",
-            description=f"Vodný stav {self.level_cm} cm, SPA {self.spa}. st. (kým trvá stav)",
+            description=(
+                f"Vodný stav {self.level_cm} cm, SPA {self.spa}. st. "
+                f"@ meranie {self.lat:.4f},{self.lon:.4f}"
+            ),
             areas=[self.name],
             regions=[],
             effective=now - timedelta(minutes=5),
-            expires=None,  # trvanie = kým je SPA v dátach; kill po poklese
+            expires=None,
             source="SHMU-HYDRO",
         )
 
@@ -155,6 +161,7 @@ def fetch_hydro_readings(
             continue
 
         meta = STATIONS.get(sid, {})
+        # súradnice merania – vždy z definície stanice (miesto merania)
         lat = float(meta.get("lat", 48.67))
         lon = float(meta.get("lon", 19.70))
         if meta.get("name"):
@@ -180,27 +187,36 @@ def fetch_hydro_readings(
             spa_from_icon=spa_icon > 0,
         )
 
-    log.info("HYDRO: načítaných %d staníc (SPA>0: %d)",
-             len(found), sum(1 for x in found.values() if x.spa > 0))
+    log.info(
+        "HYDRO: načítaných %d staníc (SPA>0: %d)",
+        len(found),
+        sum(1 for x in found.values() if x.spa > 0),
+    )
     return list(found.values())
 
 
 def readings_to_alerts(
     readings: List[HydroReading],
     min_spa: int = 1,
-    lifetime_hours: float = 0.0,  # ignorované – trvanie = trvanie SPA stavu
-) -> List[Alert]:
-    """Iba stanice so SPA >= min_spa. Objekt žije kým stav trvá."""
-    out: List[Alert] = []
+    lifetime_hours: float = 0.0,
+) -> List[Tuple[Alert, float, float, str]]:
+    """Vráti (alert, lat, lon, code) – ikona na mieste merania."""
+    out: List[Tuple[Alert, float, float, str]] = []
     for rd in readings:
         if rd.spa < min_spa:
             continue
-        out.append(rd.to_alert())
+        alert = rd.to_alert()
+        code = (rd.name or rd.station_id)[:3].upper()
+        out.append((alert, rd.lat, rd.lon, code))
+        log.info(
+            "  HYDRO %s SPA%s @ meranie [%.4f, %.4f] %s/%s",
+            rd.name, rd.spa, rd.lat, rd.lon, rd.river, rd.level_cm,
+        )
     return out
 
 
 def resolve_hydro_position(alert: Alert) -> Optional[Tuple[str, float, float]]:
-    """Vráti (short_code, lat, lon) pre HYDRO alert."""
+    """Fallback: (short_code, lat, lon) z STATIONS podľa identifier."""
     if not alert.identifier.startswith("HYDRO-"):
         return None
     sid = alert.identifier.replace("HYDRO-", "", 1)
