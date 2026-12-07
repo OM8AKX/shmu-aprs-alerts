@@ -44,7 +44,9 @@ class ShmuAprsService:
         self.watchdog_enabled = self.cfg.get("watchdog", {}).get("enabled", False)
         self.watchdog_interval = self.cfg.get("watchdog", {}).get("interval_seconds", 60)
         self._notify_socket = os.environ.get("NOTIFY_SOCKET")
+        # LGT / HYDRO identifier → (lat, lon[, code])
         self._lightning_pos: Dict[str, Tuple[float, float]] = {}
+        self._hydro_pos: Dict[str, Tuple[float, float, str]] = {}
 
     def _load_config(self) -> dict:
         with open(self.config_path, "r", encoding="utf-8") as f:
@@ -177,8 +179,13 @@ class ShmuAprsService:
                 station_ids=stations,
             )
             min_spa = int(hcfg.get("min_spa", 1))
-            alerts = readings_to_alerts(readings, min_spa=min_spa)
-            log.info("HYDRO: SPA>=%s → %d objektov", min_spa, len(alerts))
+            pairs = readings_to_alerts(readings, min_spa=min_spa)
+            # súradnice merania pre každú stanicu
+            self._hydro_pos = {
+                a.identifier: (lat, lon, code) for a, lat, lon, code in pairs
+            }
+            alerts = [a for a, _, _, _ in pairs]
+            log.info("HYDRO: SPA>=%s → %d objektov (ikona = miesto merania)", min_spa, len(alerts))
             return alerts
         except Exception:
             log.exception("HYDRO: chyba pri načítaní")
@@ -239,10 +246,15 @@ class ShmuAprsService:
         by_group: Dict[str, List[tuple]] = {}
         for alert in alerts:
             if alert.identifier.startswith("HYDRO-"):
-                hp = resolve_hydro_position(alert)
-                if not hp:
-                    continue
-                code, lat, lon = hp
+                # prioritne súradnice merania z posledného pollu
+                hp = self._hydro_pos.get(alert.identifier)
+                if hp:
+                    lat, lon, code = hp
+                else:
+                    fb = resolve_hydro_position(alert)
+                    if not fb:
+                        continue
+                    code, lat, lon = fb
                 key = f"{alert.identifier}|{code}"
                 by_group.setdefault(f"HYDRO-{alert.identifier}", []).append(
                     (key, alert, code, lat, lon)
@@ -274,7 +286,7 @@ class ShmuAprsService:
             items.sort(key=lambda x: x[0])
             total = len(items)
             for slot, (key, alert, code, lat, lon) in enumerate(items):
-                # LGT/HYDRO: presné GPS – žiadny offset
+                # LGT/HYDRO: presné GPS merania / úderu – žiadny offset
                 if alert.identifier.startswith(("LGT-", "HYDRO-")):
                     lat2, lon2 = lat, lon
                 else:
@@ -282,7 +294,10 @@ class ShmuAprsService:
                 prepared.append((key, alert, code, lat2, lon2, slot, total))
 
         # rozohnanie kolízií len pre meteo (okresné) ikony
-        meteo_idx = [i for i, p in enumerate(prepared) if not p[1].identifier.startswith(("LGT-", "HYDRO-"))]
+        meteo_idx = [
+            i for i, p in enumerate(prepared)
+            if not p[1].identifier.startswith(("LGT-", "HYDRO-"))
+        ]
         if len(meteo_idx) > 1:
             pts = [(prepared[i][3], prepared[i][4]) for i in meteo_idx]
             pts2 = spread_collisions(pts)
@@ -354,7 +369,10 @@ class ShmuAprsService:
             self._last_beacon = now
             if self.active and self.tx:
                 n = len(self.active)
-                max_lvl = max((o.alert.level for o in self.active.values()), default=AlertLevel.NONE)
+                max_lvl = max(
+                    (o.alert.level for o in self.active.values()),
+                    default=AlertLevel.NONE,
+                )
                 self.tx.send_status(f"SHMU alerts: {n} objects, max {max_lvl.color_sk}")
 
     def run(self) -> None:
