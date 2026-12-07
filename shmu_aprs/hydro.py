@@ -26,7 +26,7 @@ STATIONS: Dict[str, dict] = {
     # --- Hornád / Poprad / Torysa (východ) ---
     "8705": {"name": "Košice", "river": "Hornád", "lat": 48.7200, "lon": 21.2580, "spa": (200, 300, 400)},
     "8690": {"name": "Kysak", "river": "Hornád", "lat": 48.8520, "lon": 21.2000, "spa": (200, 300, 400)},
-    "8510": {"name": "Margecany", "river": "Hornád", "lat": 48.8450, "lon": 21.0150, "spa": (250, 350, 450)},
+    "8510": {"name": "Margecany", "river": "Hornád", "lat": 48.90181021265254, "lon": 20.98949299146492, "spa": (250, 350, 450)},
     "8000": {"name": "Svit", "river": "Poprad", "lat": 49.0600, "lon": 20.2060, "spa": (200, 350, 450)},
     "8065": {"name": "Poprad-Matejovce", "river": "Poprad", "lat": 49.0800, "lon": 20.3100, "spa": (180, 280, 380)},
     "8780": {"name": "Prešov", "river": "Torysa", "lat": 48.9980, "lon": 21.2400, "spa": (180, 280, 380)},
