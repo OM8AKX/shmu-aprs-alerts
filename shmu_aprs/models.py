@@ -45,7 +45,7 @@ class AlertLevel(IntEnum):
 _EVENT_SYMBOLS: dict[str, Tuple[str, str]] = {
     "búrka": ("\\", "T"), "búrk": ("\\", "T"), "thunderstorm": ("\\", "T"),
     # blesky – vždy overlay table \ + J
-    "blesky": ("\\", "J"), "blesk": ("\\",", "J"), "lightning": ("\\", "J"),
+    "blesky": ("\\", "J"), "blesk": ("\\", "J"), "lightning": ("\\", "J"),
     # SPA / povodeň – vždy \N
     "spa": ("\\", "N"), "povod": ("\\", "N"), "flood": ("\\", "N"),
     "vietor": ("\\", "<"), "wind": ("\\", "<"), "víchr": ("\\", "<"),
