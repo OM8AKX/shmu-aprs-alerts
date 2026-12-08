@@ -1,6 +1,8 @@
 """SHMÚ vodomerné stanice – vodný stav a stupeň povodňovej aktivity (SPA).
 
 Ikona APRS ide vždy na súradnice meracej stanice (miesto merania).
+SPA sa berie LEN z oficiálnych ikon SHMÚ (1st/2st/3st.gif) – nie z odhadu
+podľa lokálnych prahov (tie spôsobovali falošné výstrahy).
 """
 
 from __future__ import annotations
@@ -20,8 +22,8 @@ log = logging.getLogger(__name__)
 
 DEFAULT_URL = "https://www.shmu.sk/sk/?page=765"
 
-# Vybrané stanice – lat/lon = miesto merania (približne podľa SHMÚ / mapy)
-# Prahy SPA v cm: (1. st., 2. st., 3. st.)
+# Vybrané stanice – lat/lon = miesto merania
+# "spa" prahy sú len informatívne / voliteľný fallback (predvolene sa nepoužívajú)
 STATIONS: Dict[str, dict] = {
     # --- Hornád / Poprad / Torysa (východ) ---
     "8705": {"name": "Košice", "river": "Hornád", "lat": 48.7200, "lon": 21.2580, "spa": (200, 300, 400)},
@@ -55,7 +57,7 @@ class HydroReading:
     name: str
     river: str
     level_cm: int
-    spa: int  # 0–3
+    spa: int  # 0–3, len oficiálny SHMÚ
     measured_at: Optional[datetime]
     lat: float
     lon: float
@@ -106,6 +108,7 @@ def _spa_from_level(level_cm: int, thresholds: Tuple[int, int, int]) -> int:
 
 
 def _spa_from_row_images(tr) -> int:
+    """Oficiálny SPA podľa ikon 1st/2st/3st.gif na stránke SHMÚ."""
     spa = 0
     for img in tr.find_all("img"):
         src = img.get("src") or ""
@@ -122,11 +125,17 @@ def fetch_hydro_readings(
     session: Optional[requests.Session] = None,
     url: str = DEFAULT_URL,
     station_ids: Optional[List[str]] = None,
+    use_thresholds: bool = False,
 ) -> List[HydroReading]:
-    """Načíta aktuálne vodné stavy a vypočíta SPA pre vybrané stanice."""
+    """Načíta aktuálne vodné stavy a SPA pre vybrané stanice.
+
+    Predvolene SPA = len oficiálne ikony SHMÚ.
+    use_thresholds=True zapne aj odhad podľa cm prahov (môže byť nepresné).
+    """
     sess = session or requests.Session()
     headers = {"User-Agent": "shmu-aprs-alerts/1.0 (ham radio; hydro)"}
-    log.info("HYDRO: sťahujem %s", url)
+    log.info("HYDRO: sťahujem %s (SPA=oficiálne ikony%s)",
+             url, "+prahy" if use_thresholds else "")
     r = sess.get(url, headers=headers, timeout=45)
     r.raise_for_status()
     r.encoding = r.apparent_encoding or "utf-8"
@@ -161,7 +170,6 @@ def fetch_hydro_readings(
             continue
 
         meta = STATIONS.get(sid, {})
-        # súradnice merania – vždy z definície stanice (miesto merania)
         lat = float(meta.get("lat", 48.67))
         lon = float(meta.get("lon", 19.70))
         if meta.get("name"):
@@ -169,11 +177,17 @@ def fetch_hydro_readings(
         if meta.get("river"):
             river = meta["river"]
 
+        # prioritne oficiálny SPA z ikon SHMÚ
         spa_icon = _spa_from_row_images(tr)
-        spa_thr = 0
-        if "spa" in meta:
+        spa = spa_icon
+        if use_thresholds and "spa" in meta:
             spa_thr = _spa_from_level(level, meta["spa"])
-        spa = max(spa_icon, spa_thr)
+            if spa_thr > spa:
+                log.debug(
+                    "HYDRO %s: prah SPA=%s > ikona SPA=%s (level=%s) – prahy zapnuté",
+                    sid, spa_thr, spa_icon, level,
+                )
+                spa = spa_thr
 
         found[sid] = HydroReading(
             station_id=sid,
@@ -188,7 +202,7 @@ def fetch_hydro_readings(
         )
 
     log.info(
-        "HYDRO: načítaných %d staníc (SPA>0: %d)",
+        "HYDRO: načítaných %d staníc (oficiálne SPA>0: %d)",
         len(found),
         sum(1 for x in found.values() if x.spa > 0),
     )
@@ -209,7 +223,7 @@ def readings_to_alerts(
         code = (rd.name or rd.station_id)[:3].upper()
         out.append((alert, rd.lat, rd.lon, code))
         log.info(
-            "  HYDRO %s SPA%s @ meranie [%.4f, %.4f] %s/%s",
+            "  HYDRO %s SPA%s @ meranie [%.4f, %.4f] %s/%s cm",
             rd.name, rd.spa, rd.lat, rd.lon, rd.river, rd.level_cm,
         )
     return out
